@@ -179,44 +179,85 @@ func normalizeName(s string) string {
 	return strings.Trim(s, ".")
 }
 
+// Words of markersDrop can be words of a title too ("Charlottes.Web",
+// "Internal.Affairs", "Avi.und.Ben", "DVD.Club"). Up to 2.2.7 they went
+// anywhere in the name as soon as a kept marker followed, and a title lost
+// them. Since 2.2.8 (CloudForge's rule) they go only behind the title: after
+// its anchor, the first year, episode, kept marker or container behind the
+// first word, and only beside something that went or at the end of what is
+// left. Without an anchor no title word goes.
+var (
+	reYear    = regexp.MustCompile(`^(19|20)[0-9]{2}$`)
+	reEpisode = regexp.MustCompile(`^(?i)s[0-9]{1,2}(e[0-9]{1,3})*$`)
+)
+
+// containersDrop always go, wherever they stand behind the first word: no
+// title is called "mkv".
+var containersDrop = map[string]bool{
+	"mp4": true, "mkv": true, "m4v": true, "wmv": true, "flv": true, "webm": true, "m2ts": true,
+}
+
+// titleAnchor is the index of the first token behind the first one that
+// ends the title for sure; len(toks) when there is none.
+func titleAnchor(toks []string) int {
+	for i := 1; i < len(toks); i++ {
+		t := strings.ToLower(toks[i])
+		if _, keep := markersKeep[t]; keep || containersDrop[t] || reYear.MatchString(t) || reEpisode.MatchString(t) {
+			return i
+		}
+	}
+	return len(toks)
+}
+
 func extractTrailingMarkers(name string) (string, []string) {
+	if name == "" {
+		return "", nil
+	}
+	toks := strings.Split(name, ".")
+	anchor := titleAnchor(toks)
+	gone := make([]bool, len(toks))
+	droppable := func(i int) bool {
+		t := strings.ToLower(toks[i])
+		return i > 0 && containersDrop[t] || i > anchor && markersDrop[t]
+	}
+
+	// The markers at the end: kept ones move into keep, dropped ones go.
 	var keep []string
-	for {
-		idx := strings.LastIndex(name, ".")
-		if idx == -1 {
+	end := len(toks)
+	for end > 0 {
+		t := strings.ToLower(toks[end-1])
+		if c, ok := markersKeep[t]; ok {
+			keep = append([]string{c}, keep...)
+		} else if !droppable(end - 1) {
 			break
 		}
-		tok := strings.ToLower(name[idx+1:])
-		if markersDrop[tok] {
-			name = name[:idx]
-			continue
-		}
-		if c, ok := markersKeep[tok]; ok {
-			keep = append([]string{c}, keep...)
-			name = name[:idx]
-			continue
-		}
-		break
+		end--
+		gone[end] = true
 	}
-	if len(keep) > 0 && strings.Contains(name, ".") {
-		var f []string
-		for _, t := range strings.Split(name, ".") {
-			if t != "" && !markersDrop[strings.ToLower(t)] {
-				f = append(f, t)
+
+	// Inside the name: a dropped word beside one that went goes too, until
+	// nothing changes.
+	if len(keep) > 0 {
+		for changed := true; changed; {
+			changed = false
+			for i := 0; i < end; i++ {
+				if gone[i] || !droppable(i) {
+					continue
+				}
+				if (i > 0 && gone[i-1]) || gone[i+1] || containersDrop[strings.ToLower(toks[i])] {
+					gone[i] = true
+					changed = true
+				}
 			}
 		}
-		name = strings.Join(f, ".")
 	}
-	if name != "" {
-		nl := strings.ToLower(name)
-		if markersDrop[nl] {
-			name = ""
-		} else if c, ok := markersKeep[nl]; ok {
-			keep = append([]string{c}, keep...)
-			name = ""
+	var main []string
+	for i, t := range toks[:end] {
+		if !gone[i] && t != "" {
+			main = append(main, t)
 		}
 	}
-	return name, keep
+	return strings.Join(main, "."), keep
 }
 
 // cleanFileBaseName returns "" when nothing usable remains; callers keep the

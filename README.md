@@ -2,6 +2,8 @@
 
 # 🎬 NVENCForge
 
+**English** · [Deutsch](README.de.md)
+
 ### Drop a video, get it back smaller: quality-tuned GPU encoding, drag-and-drop.
 
 **H.265 / AV1 NVENC batch encoder with a DaVinci Resolve workflow and lossless split/join, for Windows.**
